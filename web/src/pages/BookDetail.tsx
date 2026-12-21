@@ -337,7 +337,7 @@ function Overview({ d, onRun, submitting, onReload, onReveal }: {
     if (d.plan) {
       const pk = d.plan
       setForm({
-        tier: pk.tier, ocr_mode: pk.ocr_mode, layout: pk.layout || 'preserve', chunk_pages: pk.chunk_pages,
+        tier: pk.tier, ocr_mode: pk.ocr_mode, layout: pk.layout || 'reflow', chunk_pages: pk.chunk_pages,
         header: { ...DEF_HEADER, ...(pk.header || {}), enabled: pk.header?.enabled === true },
         footer: { ...DEF_FOOTER, ...(pk.footer || {}) },
         watermark: { ...DEF_WM, ...(pk.watermark || {}) },
@@ -387,7 +387,7 @@ function Overview({ d, onRun, submitting, onReload, onReveal }: {
   }
 
   function startPipeline(extra: Record<string, any> = {}) {
-    const layout = form.layout || d.plan?.layout || 'preserve'
+    const layout = form.layout || d.plan?.layout || 'reflow'
     onRun('pipeline', {
       layout, tier: form.tier || d.plan?.tier, ocr_mode: form.ocr_mode || d.plan?.ocr_mode,
       chunk_pages: form.chunk_pages != null ? Number(form.chunk_pages) : d.plan?.chunk_pages,
@@ -525,7 +525,7 @@ function Overview({ d, onRun, submitting, onReload, onReveal }: {
                   </select>
                 </Field>
                 <Field label="排版路线 layout" hint={LAYOUT_OPTIONS.find((o) => o.v === form.layout)?.d}>
-                  <select className="input w-full" value={form.layout || 'preserve'} onChange={(e) => setForm({ ...form, layout: e.target.value as any })} disabled={busy}>
+                  <select className="input w-full" value={form.layout || 'reflow'} onChange={(e) => setForm({ ...form, layout: e.target.value as any })} disabled={busy}>
                     {LAYOUT_OPTIONS.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
                   </select>
                 </Field>

@@ -184,7 +184,7 @@ def book_detail(b: dict) -> dict:
         if plan.get("ocr_mode") not in OCR_OK:
             plan["ocr_mode"] = "auto"
         if plan.get("layout") not in LAYOUT_OK:
-            plan["layout"] = "preserve"
+            plan["layout"] = "reflow"
         if plan.get("chunk_pages") in (None, ""):
             plan["chunk_pages"] = 0
     chunks = db.rows("Select * From chunks Where book_id=? Order By idx", (b["id"],))
@@ -417,7 +417,7 @@ def system_status():
 
 
 SETTING_DEFAULTS = {
-    "default_layout": "preserve",  # 默认保真版式；要电子书重排才改成 reflow
+    "default_layout": "reflow",  # 默认重排流式；想还原原书版面再改成 preserve
     "default_tier": "",
     "default_ocr_mode": "",
     "default_chunk_pages": "",   # "" = 跟随推荐；否则 0–1000 整数
@@ -431,7 +431,7 @@ def _read_settings() -> dict:
         v = db.get_setting(k, dv)
         out[k] = dv if v is None else v
     if out.get("default_layout") not in LAYOUT_OK:
-        out["default_layout"] = "preserve"  # 旧数据里的空值 / 非法值一律按默认保真处理
+        out["default_layout"] = "reflow"  # 旧数据里的空值 / 非法值一律按默认重排处理
     try:
         out["text_rules"] = json.loads(out.get("text_rules") or "[]")
     except Exception:
@@ -560,7 +560,7 @@ async def put_settings(body: dict):
         if v not in ("", "preserve", "reflow"):
             errs.append("默认排版路线只能是 preserve（保真版式）/ reflow（重排流式）")
         else:
-            updates["default_layout"] = v or "preserve"  # 留空按默认保真版式
+            updates["default_layout"] = v or "reflow"  # 留空按默认重排流式
     if "default_tier" in body:
         v = body["default_tier"] or ""
         if v not in ("",) + TYPES_OK:

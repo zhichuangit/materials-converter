@@ -11,9 +11,9 @@
 
 决策表：
   ┌ 类型 ───────────┬ 判据 ────────────────────────┬ tier ──┬ ocr_mode ┬ layout ─┐
-  │ native_text      │ 字符/页 ≥400 且乱码率 <2%     │ standard│ txt      │ preserve │
-  │ scanned_with_ocr │ 有文字层但乱码/字符过少       │ standard│ ocr      │ preserve │
-  │ scanned_image    │ 字符/页 <50                   │ standard│ ocr      │ preserve │
+  │ native_text      │ 字符/页 ≥400 且乱码率 <2%     │ standard│ txt      │ reflow   │
+  │ scanned_with_ocr │ 有文字层但乱码/字符过少       │ standard│ ocr      │ reflow   │
+  │ scanned_image    │ 字符/页 <50                   │ standard│ ocr      │ reflow   │
   └──────────────────┴──────────────────────────────┴─────────┴──────────┴──────────┘
   公式：probe 出 equations_per_page ≥ 3 → 保留 LaTeX 公式（不要 flash）；≥ 15 → 记一笔"考虑 LaTeX 引擎"
   习题册：option_density 高 → 打开选项断行清洗
@@ -99,7 +99,7 @@ def decide(profile: dict, metrics: dict | None) -> dict:
         "page_pt": profile["page_pt"],
         "tier": tier_final,
         "ocr_mode": ocr_mode,
-        "layout": "preserve",          # 默认保真；要电子书重排改成 reflow
+        "layout": "reflow",            # 默认重排流式；要还原原书版面改成 preserve
         "engine": engine,
         "chunk_pages": chunk,
         "cleanup": {
