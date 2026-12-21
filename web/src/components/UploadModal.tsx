@@ -153,7 +153,7 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
     : isMulti && picked.length > 1 ? `合并上传（${picked.length} ${mode === 'image' ? '张' : '个'}）` : '开始上传'
 
   return (
-    <Modal open={open} onClose={close} title="上传图书" width={640}
+    <Modal open={open} onClose={close} title="上传图书" width={720}
       footer={stage === 'done' && result ? (
         <>
           <button className="btn-ghost" onClick={() => { reset() }}>继续上传</button>
@@ -184,7 +184,7 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
       ) : (
         <div className="space-y-3">
           {/* 素材类型切换 */}
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-md bg-surface-2" role="tablist" aria-label="上传类型">
+          <div className="grid grid-cols-4 gap-1.5 p-1.5 rounded-md bg-surface-2" role="tablist" aria-label="上传类型">
             {MODES.map((m) => {
               const Icon = m.icon
               const active = m.key === mode
@@ -192,8 +192,8 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
                 <button key={m.key} type="button" role="tab" aria-selected={active} disabled={busy}
                   onClick={() => switchMode(m.key)}
                   title={m.label}
-                  className={`flex items-center justify-center gap-1.5 h-8 px-1 rounded-[6px] text-[13px] whitespace-nowrap transition-all disabled:opacity-60 ${active ? 'bg-white text-primary font-semibold shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'text-ink-muted hover:text-ink'}`}>
-                  <Icon size={15} className="shrink-0" /><span className="truncate">{m.label}</span>
+                  className={`flex items-center justify-center gap-2 h-9 px-2.5 rounded-[6px] text-[13.5px] whitespace-nowrap transition-all disabled:opacity-60 ${active ? 'bg-white text-primary font-semibold shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'text-ink-muted hover:text-ink'}`}>
+                  <Icon size={16} className="shrink-0" /><span>{m.label}</span>
                 </button>
               )
             })}
@@ -217,7 +217,7 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
             ) : picked.length > 0 ? (
               <div className="flex items-center justify-center gap-2 text-sm">
                 {mode === 'pdf' ? <FileText size={18} className="text-primary" /> : <FileType size={18} className="text-primary" />}
-                <span className="font-medium truncate max-w-[320px]">{picked[0].name}</span>
+                <span className="font-medium truncate max-w-[440px]">{picked[0].name}</span>
                 <span className="text-ink-muted">{fmtBytes(picked[0].size)}</span>
               </div>
             ) : (

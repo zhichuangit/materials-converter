@@ -2210,7 +2210,8 @@ if WEB_DIST.exists():
         f = WEB_DIST / full_path
         if full_path and f.is_file():
             return FileResponse(f)
-        return FileResponse(WEB_DIST / "index.html")
+        # index.html 不缓存，保证前端更新后刷新即可拿到新的带哈希资源
+        return FileResponse(WEB_DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.on_event("startup")
