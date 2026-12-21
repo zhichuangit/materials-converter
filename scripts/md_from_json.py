@@ -29,6 +29,7 @@ import re
 from pathlib import Path
 
 from clean_md import table_to_md
+from normalize_math import normalize_latex
 
 DROP_TYPES = {"header", "footer", "page_number", "aside_text", "index"}
 
@@ -45,7 +46,7 @@ FOOTNOTE_MARK = re.compile(r"^\s*\^?\s*\{?\s*(?:\\(?:ominus|oplus|ast|dagger)|[�
 def block_text(b: dict) -> str:
     raw = b.get("content")
     if isinstance(raw, str):          # equation 等块的 content 直接就是字符串
-        return raw.strip()
+        return normalize_latex(raw.strip()) if b.get("type") == "equation" else raw.strip()
     out = []
     for c in raw or []:
         if not isinstance(c, dict):
@@ -59,7 +60,7 @@ def block_text(b: dict) -> str:
         if "equation_inline" in ct:
             if FOOTNOTE_MARK.match(t):
                 continue          # 纯脚注标记，不进正文
-            out.append(f"${t.strip()}$")     # 行内公式必须带上 $，否则 \mu 会当普通字符印出来
+            out.append(f"${normalize_latex(t.strip())}$")     # 行内公式必须带上 $，否则 \mu 会当普通字符印出来
         else:
             out.append(t.strip())
     return " ".join(x for x in out if x)

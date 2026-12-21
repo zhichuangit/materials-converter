@@ -70,7 +70,8 @@ SYMBOLS = {
     # 函数名（Typst 里直接写名字就是正体函数）
     **{f: f for f in ("log ln lg exp sin cos tan cot sec csc arcsin arccos arctan "
                       "sinh cosh tanh max min sup inf lim det dim ker deg gcd "
-                      "arg hom Pr mod bmod").split()},
+                      "arg hom Pr").split()},
+    "mod": 'upright("mod")', "bmod": 'upright("mod")',
 }
 
 # 渐进式构造：命令 → (参数个数, typst 函数名)
@@ -113,6 +114,8 @@ def _split_words(text: str) -> str:
     for i in range(0, len(parts), 2):          # 偶数位在引号外
         parts[i] = WORD.sub(lambda m: m.group(0) if m.group(0) in KEEP_WORDS
                             else " ".join(m.group(0)), parts[i])
+        # Typst 里 M1/B6 这类字母数字连写同样会被当成变量名，拆开
+        parts[i] = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", " ", parts[i])
     return '"'.join(parts)
 
 
@@ -292,8 +295,12 @@ def convert(latex: str) -> tuple[str, list[str]]:
     text = re.sub(r"([A-Za-z])([^\x00-\x7f])", r"\1 \2", text)
     text = re.sub(r"([^\x00-\x7f])([A-Za-z])", r"\1 \2", text)
     # 数学环境里的中文（多重集、单位、说明文字）必须变成字符串，否则被当变量
-    text = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+",
-                  lambda m: '"' + m.group(0).replace('"', '') + '"', text)
+    # 已经由 \text{...} 放进引号里的内容不要重复加引号（否则会出现 ""中文""）
+    parts = text.split('"')
+    for k in range(0, len(parts), 2):
+        parts[k] = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+",
+                          lambda m: '"' + m.group(0) + '"', parts[k])
+    text = '"'.join(parts)
     text = _split_words(text)
     return text, warns
 

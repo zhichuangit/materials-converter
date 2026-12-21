@@ -21,6 +21,8 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+from normalize_math import normalize_markdown
+
 RE_DIV_OPEN = re.compile(r"<div[^>]*docvortex[^>]*>", re.I)
 RE_DIV_CLOSE = re.compile(r"</div>", re.I)
 # 脚注等行内包装：<small>、<span ...> 在 typst/latex 里都是 raw_html，
@@ -33,6 +35,26 @@ RE_SUP_TOKEN = re.compile(r"\^\s*\{?\s*[①②③④⑤⑥⑦⑧⑨⑩]+\s*\}?")
 RE_LOOSE_PAGENO = re.compile(r"(?m)^\s*(?:\d{1,4}|第\s*\d+\s*页|\d+\s*/\s*\d+)\s*$")
 # 习题的选项 a) b) c) d) 常被 VLM 拼成一整段，按选项符断行
 RE_OPT = re.compile(r"(?<![A-Za-z0-9])([a-d])\)\s*")
+
+
+def strip_loose_pagenos(txt: str) -> str:
+    """删掉独立成行的页码，但跳过 $$ 公式块和代码块。"""
+    out: list[str] = []
+    in_math = in_fence = False
+    for ln in txt.splitlines():
+        s = ln.strip()
+        if s.startswith("```"):
+            in_fence = not in_fence
+            out.append(ln)
+            continue
+        if not in_fence and s == "$$":
+            in_math = not in_math
+            out.append(ln)
+            continue
+        if not in_fence and not in_math and RE_LOOSE_PAGENO.fullmatch(ln):
+            continue
+        out.append(ln)
+    return "\n".join(out)
 
 
 def split_options(text: str) -> str:
@@ -162,9 +184,9 @@ def main() -> int:
 
     txt = RE_TABLE.sub(repl, txt)
 
-    # 3. 独立页码
+    # 3. 独立页码（跳过公式块和代码块，避免把公式里的 "10" 当页码删掉）
     before = txt
-    txt = RE_LOOSE_PAGENO.sub("", txt)
+    txt = strip_loose_pagenos(txt)
     stats["pageno"] = len(before.splitlines()) - len(txt.splitlines())
 
     # 3b. 裸上标 ^{①}
@@ -175,6 +197,10 @@ def main() -> int:
     before_lines = len(txt.splitlines())
     txt = split_options(txt)
     stats["opt"] = len(txt.splitlines()) - before_lines
+
+    # 3d. 公式 / 特殊符号规范化（OCR 畸形 LaTeX、寄存器 $、断开的行内公式）
+    txt, math_stats = normalize_markdown(txt)
+    stats["math"] = math_stats["math"]
 
     # 4. 代码块可疑位置（只报告）
     suspicious = []
@@ -199,7 +225,7 @@ def main() -> int:
 
     print(f"清理：docvortex div {stats['div']} 处，行内包装标签 {stats['inline']} 个，"
           f"转义列表符 {stats['bullet']} 处，HTML 表格 {stats['table']} 个，裸上标 {stats['sup']} 处，"
-          f"独立页码 {max(stats['pageno'], 0)} 行")
+          f"独立页码 {max(stats['pageno'], 0)} 行，公式规范化 {stats['math']} 处")
     if suspicious:
         print(f"需人工确认的代码块 {len(suspicious)} 处（行号）：{', '.join(suspicious[:15])}"
               + (" …" if len(suspicious) > 15 else ""))

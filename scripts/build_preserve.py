@@ -28,9 +28,10 @@ from pathlib import Path
 
 from md_from_json import block_text   # 复用同一套"块 → 文本/公式"提取规则
 from latex2typst import convert, convert_inline
+from normalize_math import normalize_latex, normalize_markdown
 
 CJK = re.compile(r"[\u4e00-\u9fff]")
-MATH_SPLIT = re.compile(r"(\$[^$]*\$)")
+MATH_SPLIT = re.compile(r"((?<!\\)\$[^$]*?(?<!\\)\$)")
 
 # Typst 内容块里的特殊字符
 NEED_ESC = str.maketrans({c: "\\" + c for c in "\\_*#$@[]<>"})
@@ -46,7 +47,7 @@ def rich(text: str) -> str:
     out = []
     for i, p in enumerate(parts):
         if i % 2 == 1:            # 公式段：$...$ → 转成 Typst 数学
-            out.append("$" + convert_inline(p[1:-1]) + "$")
+            out.append("$" + convert_inline(normalize_latex(p[1:-1])) + "$")
         else:
             out.append(esc(p))
     return "".join(out)
@@ -289,7 +290,7 @@ def emit_block(b: dict, W: float, H: float, images_dir: str, model: dict | None 
         inner = f"#text(size: {pt(fs)}, weight: \"bold\")[{rich(t)}]"
 
     elif ty == "equation":
-        latex = block_text(b).strip()
+        latex = normalize_latex(block_text(b).strip())
         ip = b.get("image_path")
         if latex:
             typ, warns = convert(latex)
@@ -340,7 +341,7 @@ def emit_block(b: dict, W: float, H: float, images_dir: str, model: dict | None 
         inner = f'#text(size: {pt(max(4.5, fs * 0.92))})[{inner}]'
 
     else:  # text / ref_text / 其它
-        t = block_text(b)
+        t = normalize_markdown(block_text(b))[0]
         if not t:
             return None
         fs = fit_font_size(t, w, h, model, "text")

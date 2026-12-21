@@ -37,6 +37,13 @@ KNOWN_PREFIX = (
     "label", "tag", "nonumber", "notag", "displaystyle", "limits", "binom", "choose",
     "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "exp", "max", "min", "sup",
     "inf", "det", "dim", "ker", "deg", "gcd", "bmod", "pmod", "mod",
+    "le", "ge", "ne", "lt", "gt", "neg", "colon", "leftarrow", "rightarrow",
+    "wedge", "vee", "backslash", "xleftarrow", "xrightarrow", "overset", "underset",
+    "stackrel", "substack", "mathbb", "mathfrak", "mathbf", "boldsymbol", "bm",
+    "limits", "nolimits", "phantom", "hphantom", "vphantom", "color", "boxed",
+    "iff", "implies", "gets", "nleftarrow", "nrightarrow", "Leftrightarrow",
+    "Longrightarrow", "Longleftarrow", "longleftrightarrow", "uparrow", "downarrow",
+    "nearrow", "searrow", "perp", "parallel", "cong", "propto", "prime", "backprime",
 )
 
 
@@ -47,30 +54,34 @@ def load_text(p: Path) -> str:
 def check(txt: str, md_path: Path) -> dict:
     issues: list[dict] = []
 
-    # 1. $ 配平
-    single = len(re.findall(r"(?<!\\)\$", txt.replace("$$", "")))
+    # 计算正文用：去掉代码块和行内代码后再查公式配平
+    body = re.sub(r"```.*?```", "", txt, flags=re.S)
+    body = re.sub(r"~~~.*?~~~", "", body, flags=re.S)
+    body = re.sub(r"`[^`\n]*`", "", body)
+
+    # 1. $ 配平（先按真正的 $$…$$ 块成对剥离，余下的才是行内 $）
+    inline_zone = re.sub(r"(?<!\\)\$\$(.*?)(?<!\\)\$\$", "", body, flags=re.S)
+    single = len(re.findall(r"(?<!\\)\$", inline_zone.replace("\\$", "")))
     if single % 2 != 0:
         issues.append({"level": "error", "type": "美元符号未配对",
                        "detail": f"行内公式 $ 出现 {single} 次（奇数）"})
 
-    # 2. $$ 成对
-    dbl = len(re.findall(r"(?<!\\)\$\$", txt))
+    # 2. $$ 成对 + 空公式
+    dbl = len(re.findall(r"(?<!\\)\$\$", body))
     if dbl % 2 != 0:
         issues.append({"level": "error", "type": "独立公式未闭合",
                        "detail": f"$$ 出现 {dbl} 次（奇数）"})
-
-    # 3. \left / \right 数量
-    nl, nr = len(re.findall(r"\\left", txt)), len(re.findall(r"\\right", txt))
-    if nl != nr:
-        issues.append({"level": "error", "type": "括号未配对",
-                       "detail": f"\\left {nl} 个，\\right {nr} 个"})
-
-    # 4. 空公式（独立公式块为空，是识别失败的强信号）
-    #    行内不做判定：`$...$ $...$` 两段相邻公式会被误判为空公式对
-    empty = len(re.findall(r"\$\$[\s\u200b]*\$\$", txt))
+    blocks = re.findall(r"(?<!\\)\$\$(.*?)(?<!\\)\$\$", body, flags=re.S)
+    empty = sum(1 for b in blocks if not b.strip())
     if empty:
         issues.append({"level": "error", "type": "空公式",
                        "detail": f"{empty} 处独立公式内容为空（识别失败）"})
+
+    # 3. \left / \right 数量
+    nl, nr = len(re.findall(r"\\left", body)), len(re.findall(r"\\right", body))
+    if nl != nr:
+        issues.append({"level": "error", "type": "括号未配对",
+                       "detail": f"\\left {nl} 个，\\right {nr} 个"})
 
     # 5. 可疑 LaTeX 命令
     cmds = set(re.findall(r"\\([A-Za-z]{2,})", txt))
@@ -178,7 +189,7 @@ def main() -> int:
         mds = [t]
     elif t.is_dir():
         mds = sorted(t.glob("*.md"))
-        mds = [m for m in mds if not m.name.startswith("quality-report")]
+        mds = [m for m in mds if not m.name.startswith(("quality-report", "原始markdown"))]
     else:
         print(f"路径不存在：{t}", file=sys.stderr)
         return 2
