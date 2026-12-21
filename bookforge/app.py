@@ -16,12 +16,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, presentation, recipes, storage_migrate
+from . import config, db, ingest, presentation, recipes, storage_migrate
 from . import textrules
 from .adapters import scripts as S
 from .ai import client as ai_client
@@ -600,44 +600,124 @@ async def put_settings(body: dict):
 # ---------------------------------------------------------------- upload / books
 
 @app.post("/api/books/upload")
-async def upload_book(file: UploadFile = File(...)):
-    filename = file.filename or "book.pdf"
-    if not filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail={"code": "NOT_PDF", "message": f"这不是 PDF 文件（{filename}），只能处理 .pdf"})
-    config.ensure_dirs()
-    tmp = config.UPLOAD_TMP / f"{uuid.uuid4().hex}.part"
-    h = hashlib.sha256()
-    size = 0
-    head = b""
-    too_big = False
-    try:
-        with open(tmp, "wb") as out:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                if len(head) < 1024:
-                    head += chunk[: 1024 - len(head)]
-                size += len(chunk)
-                if size > config.MAX_UPLOAD_BYTES:
-                    too_big = True
-                    break
-                h.update(chunk)
-                out.write(chunk)
-    finally:
-        await file.close()
-    if too_big:
-        tmp.unlink(missing_ok=True)
-        raise HTTPException(status_code=413, detail={"code": "TOO_LARGE", "message": f"文件超过 1 GB 上限（{size / 1e9:.2f} GB）"})
-    if b"%PDF-" not in head:
-        tmp.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail={"code": "NOT_PDF", "message": "文件内容不是 PDF（缺少 %PDF- 文件头）"})
-    if size == 0:
-        tmp.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail={"code": "EMPTY", "message": "文件为空"})
+async def upload_book(
+    file: UploadFile | None = File(None),
+    files: list[UploadFile] | None = File(None),
+    title: str = Form(""),
+):
+    """上传图书。支持三种素材，最终都归一成一个 PDF 再走体检/方案：
 
-    book, is_dup = upload_pdf_to_book(tmp, filename, h.hexdigest(), size)
-    tmp.unlink(missing_ok=True)
+    - PDF：单个 .pdf 直接用；
+    - Word：单个 .docx / .doc，用 LibreOffice 转成 PDF；
+    - 图片：一张或多张，按文件名自然排序后合并成一个多页 PDF（一张图一页）。
+      多张图片只生成「一本书 / 一个结果」，可用 title 指定合成后的书名。
+    """
+    ups = ([file] if file is not None else []) + list(files or [])
+    if not ups:
+        raise HTTPException(status_code=400, detail={"code": "NO_FILE", "message": "没有收到文件"})
+    names = [u.filename or "book" for u in ups]
+    kinds: list[str] = []
+    for n in names:
+        ext = Path(n).suffix.lower()
+        if ext == ".pdf":
+            kinds.append("pdf")
+        elif ext in ingest.WORD_EXTS:
+            kinds.append("word")
+        elif ext in ingest.IMAGE_EXTS:
+            kinds.append("image")
+        else:
+            kinds.append("")
+    for n, k in zip(names, kinds):
+        if not k:
+            raise HTTPException(status_code=400, detail={
+                "code": "UNSUPPORTED_TYPE",
+                "message": f"不支持的文件类型：{n}。只支持 PDF、{ingest.WORD_LABEL}、{ingest.IMAGE_LABEL}",
+            })
+    kind_set = set(kinds)
+    if len(kind_set) > 1:
+        raise HTTPException(status_code=400, detail={
+            "code": "MIXED_TYPES",
+            "message": "一次只能上传同一类素材（PDF / Word / 图片请分开上传）；多张图片可以一次选中，会合并成一本书",
+        })
+    kind = kinds[0]
+    if kind == "pdf" and len(ups) > 1:
+        raise HTTPException(status_code=400, detail={"code": "TOO_MANY_PDF", "message": "PDF 一次只能上传一个文件；批量导入请用「导入文件夹」"})
+    if kind == "word" and len(ups) > 1:
+        raise HTTPException(status_code=400, detail={"code": "TOO_MANY_WORD", "message": "Word 一次只能上传一个文档；多张图片才可以一次上传并合并成一本书"})
+    if kind == "image" and len(ups) > ingest.MAX_IMAGES:
+        raise HTTPException(status_code=400, detail={"code": "TOO_MANY_IMAGES", "message": f"一次最多合并 {ingest.MAX_IMAGES} 张图片（本次选了 {len(ups)} 张）"})
+
+    config.ensure_dirs()
+    job_dir = config.TMP_DIR / f"upload-{uuid.uuid4().hex[:12]}"
+    job_dir.mkdir(parents=True, exist_ok=True)
+    parts: list[Path] = []
+    final_pdf: Path | None = None
+    too_big = False
+    total = 0
+    try:
+        # 1) 全部落盘并统计总大小（与原 PDF 上传一样限制 1 GB）
+        for i, (u, name) in enumerate(zip(ups, names)):
+            ext = Path(name).suffix.lower()
+            part = job_dir / f"src-{i}{ext}"
+            with open(part, "wb") as out:
+                while True:
+                    chunk = await u.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > config.MAX_UPLOAD_BYTES:
+                        too_big = True
+                        break
+                    out.write(chunk)
+                await u.close()
+            if too_big:
+                break
+            if part.stat().st_size == 0:
+                raise HTTPException(status_code=400, detail={"code": "EMPTY", "message": f"文件为空：{name}"})
+            parts.append(part)
+        if too_big:
+            raise HTTPException(status_code=413, detail={"code": "TOO_LARGE", "message": f"文件总大小超过 1 GB 上限（{total / 1e9:.2f} GB）"})
+
+        # 2) 归一成一个 PDF
+        note = ""
+        if kind == "pdf":
+            head = parts[0].read_bytes()[:1024]
+            if b"%PDF-" not in head:
+                raise HTTPException(status_code=400, detail={"code": "NOT_PDF", "message": "文件内容不是 PDF（缺少 %PDF- 文件头）"})
+            final_pdf = config.UPLOAD_TMP / f"{uuid.uuid4().hex}.pdf"
+            shutil.copy2(parts[0], final_pdf)
+            book_filename = Path(names[0]).name
+        elif kind == "word":
+            try:
+                pdf_out = await asyncio.to_thread(ingest.docx_to_pdf, parts[0], job_dir)
+            except ingest.IngestError as e:
+                raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message})
+            final_pdf = config.UPLOAD_TMP / f"{uuid.uuid4().hex}.pdf"
+            shutil.copy2(pdf_out, final_pdf)
+            book_filename = (ingest.clean_title(Path(names[0]).stem) or "word") + ".pdf"
+            note = f"由 Word 文档「{Path(names[0]).name}」转换"
+        else:  # image(s)
+            ordered = sorted(zip(names, parts), key=lambda x: ingest.natural_key(x[0]))
+            pdf_out = config.UPLOAD_TMP / f"{uuid.uuid4().hex}.pdf"
+            try:
+                await asyncio.to_thread(ingest.images_to_pdf, [(n, p) for n, p in ordered], pdf_out)
+            except ingest.IngestError as e:
+                pdf_out.unlink(missing_ok=True)
+                raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message})
+            final_pdf = pdf_out
+            base_title = ingest.clean_title(title) or ingest.clean_title(Path(ordered[0][0]).stem) or "图片合集"
+            book_filename = base_title + ".pdf"
+            if len(ordered) == 1:
+                note = f"由图片「{ordered[0][0]}」生成（1 页）"
+            else:
+                note = f"由 {len(ordered)} 张图片按文件名顺序合并成一本书（{len(ordered)} 页）"
+
+        # 3) 入库 + 自动体检/出方案（与原 PDF 上传完全一致）
+        book, is_dup = upload_pdf_to_book(final_pdf, book_filename, _sha256_file(final_pdf), final_pdf.stat().st_size)
+    finally:
+        if final_pdf is not None:
+            final_pdf.unlink(missing_ok=True)
+        shutil.rmtree(job_dir, ignore_errors=True)
 
     # 上传后自动体检（<5s）；已有 profile 的重复书跳过
     bd = config.OUTPUT_DIR / book["slug"]
@@ -651,9 +731,13 @@ async def upload_book(file: UploadFile = File(...)):
             detail = book_detail(book)
             detail["profile_error"] = str(e)[:500]
             detail["duplicate"] = is_dup
+            detail["upload_kind"] = kind
+            detail["upload_note"] = note
             return JSONResponse(status_code=200, content=detail)
     detail = book_detail(book)
     detail["duplicate"] = is_dup
+    detail["upload_kind"] = kind
+    detail["upload_note"] = note
     return detail
 
 

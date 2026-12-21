@@ -23,7 +23,8 @@ export const api = {
   del: <T>(p: string) => req<T>(p, { method: 'DELETE' }),
 }
 
-export function uploadWithProgress<T>(url: string, file: File, onProgress: (pct: number, loaded: number, total: number) => void): Promise<T> {
+/** 上传文件（单个走 `file` 字段，多张图片走重复的 `files` 字段），附带额外表单字段如 title。 */
+export function uploadWithProgress<T>(url: string, file: File | File[], onProgress: (pct: number, loaded: number, total: number) => void, fields: Record<string, string> = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', url)
@@ -41,7 +42,9 @@ export function uploadWithProgress<T>(url: string, file: File, onProgress: (pct:
     }
     xhr.onerror = () => reject(new Error('网络错误，上传中断'))
     const fd = new FormData()
-    fd.append('file', file)
+    if (Array.isArray(file)) file.forEach((f) => fd.append('files', f))
+    else fd.append('file', file)
+    Object.entries(fields).forEach(([k, v]) => { if (v) fd.append(k, v) })
     xhr.send(fd)
   })
 }

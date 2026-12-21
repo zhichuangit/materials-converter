@@ -76,7 +76,7 @@ export default function Layout() {
           <div className="px-2.5 pt-5 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-sky-200/45">快捷入口</div>
           <button onClick={() => setUploadOpen(true)}
             className="w-full flex items-center gap-2.5 px-3 h-9 rounded-[10px] text-[13px] text-sky-100/80 hover:bg-white/[0.08] hover:text-white transition-colors">
-            <UploadCloud size={15} className="text-sky-200/70" /><span className="flex-1 text-left">上传 PDF</span>
+            <UploadCloud size={15} className="text-sky-200/70" /><span className="flex-1 text-left">上传图书</span>
             <ChevronRight size={13} className="opacity-40" />
           </button>
           <button onClick={() => setFolderOpen(true)}
@@ -119,7 +119,7 @@ export default function Layout() {
               <FolderInput size={15} /> 导入文件夹
             </button>
             <button className="btn-primary btn-sm" onClick={() => setUploadOpen(true)}>
-              <UploadCloud size={15} /> 上传 PDF
+              <UploadCloud size={15} /> 上传图书
             </button>
           </div>
         </header>

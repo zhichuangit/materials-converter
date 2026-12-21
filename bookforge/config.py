@@ -83,6 +83,21 @@ def find_typst() -> str | None:
     return shutil.which("typst")
 
 
+def find_soffice() -> str | None:
+    """定位 LibreOffice（用于把 Word 文档转成 PDF）。可用环境变量 SOFFICE_PATH 覆盖。"""
+    import shutil
+
+    env = os.environ.get("SOFFICE_PATH", "").strip()
+    cands = [Path(env)] if env else []
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+        cands.append(Path(base) / "LibreOffice" / "program" / "soffice.exe")
+    for p in cands:
+        if p.exists():
+            return str(p)
+    return shutil.which("soffice") or shutil.which("libreoffice")
+
+
 def find_pandoc() -> str | None:
     import shutil
 

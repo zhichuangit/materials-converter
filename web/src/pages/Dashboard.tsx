@@ -165,7 +165,7 @@ export default function Dashboard() {
             <div className="rounded-lg border border-dashed border-line bg-gradient-to-b from-surface-2/50 to-white px-6 py-9 text-center">
               <span className="mx-auto w-12 h-12 rounded-[14px] bg-primary-soft text-primary grid place-items-center"><UploadCloud size={22} /></span>
               <div className="mt-3 text-[14.5px] font-semibold text-ink">书库还是空的</div>
-              <div className="mt-1 text-[13px] text-ink-muted">点击右上角「上传 PDF」添加单本书，或用「导入文件夹」批量导入整个文件夹（可自动排队、自动回写）。</div>
+              <div className="mt-1 text-[13px] text-ink-muted">点击右上角「上传图书」添加单本书（支持 PDF、Word，或多张图片合并成一本），或用「导入文件夹」批量导入整个文件夹（可自动排队、自动回写）。</div>
             </div>
           </div>
         ) : (
