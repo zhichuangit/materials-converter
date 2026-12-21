@@ -1,0 +1,49 @@
+% 书籍重建模板（LaTeX 路线，公式密集首选）
+% 由 scripts\21-rebuild-pdf.ps1 调用，会把“（书名）”替换为实际书名
+% 编译：xelatex book.tex 连续两遍
+
+\documentclass[11pt,openany]{book}
+
+% ---- 中文 ----
+\usepackage[UTF8]{ctex}
+% 如需指定字体（本机需已安装）：
+% \setCJKmainfont{SimSun}[BoldFont=SimHei, ItalicFont=KaiTi]
+
+% ---- 数学与符号 ----
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{bm}
+
+% ---- 图表 ----
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\graphicspath{{./}{./images/}}
+
+% ---- 版面 ----
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+
+% ---- 链接与书签 ----
+\usepackage[hidelinks,bookmarksnumbered]{hyperref}
+
+% ---- 表格（Pandoc 复杂表可能需要）----
+\usepackage{longtable,booktabs,array,multirow}
+
+\title{（书名）}
+\author{}
+\date{}
+
+\begin{document}
+
+\frontmatter
+\maketitle
+\tableofcontents
+
+\mainmatter
+\input{content.tex}
+
+\end{document}

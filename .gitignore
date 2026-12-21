@@ -1,0 +1,37 @@
+# ---- Python ----
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ---- 大体积产物（不入版本库）----
+models/
+.cache/
+.tmp/
+logs/*
+!logs/.gitkeep
+tools/
+
+# ---- 运行时数据（数据库、上传、缩略图、AI 审计缓存等）----
+data/
+*.db
+*.sqlite
+.env
+.env.*
+
+# ---- 前端依赖与构建产物 ----
+web/node_modules/
+web/dist/
+
+# ---- 输入输出（按需保留，默认不入库）----
+input/*
+!input/.gitkeep
+output/*
+!output/.gitkeep
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.tmp
