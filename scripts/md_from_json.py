@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 
@@ -41,6 +42,22 @@ SEC_NUM = re.compile(r"^(\d+)((?:\.\d+)+)\s*")   # 必须有小数点：X.Y 起�
 
 
 FOOTNOTE_MARK = re.compile(r"^\s*\^?\s*\{?\s*(?:\\(?:ominus|oplus|ast|dagger)|[①②③④⑤⑥⑦⑧⑨⑩])\s*\}?\s*$")
+
+# 小尺寸的表格/图表/示意图保留为原书裁图，不强行转成 Markdown 文字（避免符号/公式在表格里被 OCR 失真）
+DEFAULT_SMALL_TABLE_MAX_H_PT = float(os.environ.get("BOOKFORGE_SMALL_TABLE_MAX_H_PT", "96"))
+DEFAULT_SMALL_TABLE_MAX_W_PT = float(os.environ.get("BOOKFORGE_SMALL_TABLE_MAX_W_PT", "160"))
+
+
+def bbox_size_pt(b: dict, page_w: float = 612.0, page_h: float = 792.0) -> tuple[float, float]:
+    """middle_json 的 bbox 是 0..1 归一化坐标，换算成近似 pt。"""
+    bb = b.get("bbox")
+    if not isinstance(bb, (list, tuple)) or len(bb) != 4:
+        return 0.0, 0.0
+    try:
+        x0, y0, x1, y1 = [float(v) for v in bb]
+    except (TypeError, ValueError):
+        return 0.0, 0.0
+    return max(0.0, (x1 - x0) * page_w), max(0.0, (y1 - y0) * page_h)
 
 
 def block_text(b: dict) -> str:
@@ -133,13 +150,19 @@ def main() -> int:
     ap.add_argument("json_path")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--images-dir", default="images")
+    ap.add_argument("--small-table-max-h", type=float, default=DEFAULT_SMALL_TABLE_MAX_H_PT,
+                    help="表格块高度不超过该值(pt)时保留为原书图片，默认 96")
+    ap.add_argument("--small-table-max-w", type=float, default=DEFAULT_SMALL_TABLE_MAX_W_PT,
+                    help="表格块宽度不超过该值(pt)时保留为原书图片，默认 160")
+    ap.add_argument("--no-small-table-image", action="store_true",
+                    help="关闭小表格保留图片，全部转成 Markdown 表格")
     a = ap.parse_args()
 
     data = json.loads(Path(a.json_path).read_text(encoding="utf-8"))
     chapter_titles = scan(data)
 
     lines: list[str] = []
-    stats = {"drop": 0, "img": 0, "table": 0, "table_text": 0,
+    stats = {"drop": 0, "img": 0, "table": 0, "table_text": 0, "table_img": 0,
              "eq": 0, "eq_img": 0, "code": 0, "h": 0, "ch": 0}
     cur_ch = 0
 
@@ -218,14 +241,36 @@ def main() -> int:
                 continue
 
             if ty == "table":
-                html = cap = None
+                html = cap = path = None
                 for c in b.get("content", []) or []:
                     if not isinstance(c, dict):
                         continue
                     if c.get("type") == "table_body":
                         html = c.get("content") or html
+                        path = c.get("image_path") or path
                     elif c.get("type") in ("table_caption", "table_footnote"):
                         cap = block_text(c) or cap
+                # 小表格 / 图表：直接保留原书裁图，避免小字号符号、上下标、特殊字符被转成文字后失真
+                if path and not a.no_small_table_image:
+                    tw, th = bbox_size_pt(b)
+                    if (th and th <= a.small_table_max_h) or (tw and tw <= a.small_table_max_w):
+                        if cap:
+                            lines += [cap, ""]
+                        attr = ""
+                        if tw and tw < 440:
+                            attr = f"{{width={max(10, min(100, round(tw / 489.0 * 100)))}%}}"
+                        img_rel = f"{a.images_dir}/{Path(path).name}"
+                        # 如果裁图不在 images 目录中，检查同目录下的 png 版本（部分解析产物只保留 png）
+                        if not (Path(a.out).parent / img_rel).exists():
+                            alt = Path(img_rel).with_suffix(".png")
+                            if (Path(a.out).parent / alt).exists():
+                                img_rel = str(alt)
+                            else:
+                                img_rel = None
+                        if img_rel:
+                            lines += [f"![]({img_rel}){attr}", ""]
+                            stats["table_img"] += 1
+                            continue
                 if cap:
                     lines += [cap, ""]
                 if html and "<t" in str(html):
@@ -267,7 +312,7 @@ def main() -> int:
 
     print(f"重建完成：{a.out}")
     print(f"  章 {stats['ch']}｜标题 {stats['h']}｜图 {stats['img']}｜真表格 {stats['table']}｜"
-          f"文本化表格 {stats['table_text']}｜公式 {stats['eq']}（图 {stats['eq_img']}）｜"
+          f"小表格转图 {stats['table_img']}｜文本化表格 {stats['table_text']}｜公式 {stats['eq']}（图 {stats['eq_img']}）｜"
           f"代码 {stats['code']}｜丢弃页眉页码 {stats['drop']} 块")
     print(f"  字符 {len(md):,}")
     return 0

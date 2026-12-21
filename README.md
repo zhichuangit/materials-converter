@@ -112,7 +112,11 @@ cd E:\ProjectsMonth202612
 
 ### 公式与特殊符号规范化
 
-`scripts\normalize_math.py` 会在重排（`clean_md.py`）与保真（`build_preserve.py`）两条路线之前统一修复 MinerU 常见的公式 OCR 畸形：`{cases}` 伪环境还原为可排版的 `cases`，`\pm \operatorname{od}` 还原为 `\bmod`，`^{\wedge}`/`_{-}`/`\text {…}` 等上下标与空格伪影修正，拆散的数字与字母合并，`\Sigma(i=1..N)` 转为 `\sum_{i=1}^{N}`，并处理正文里被当成公式定界符的汇编寄存器（`$r3`）与跨行断裂的行内公式。`quality_check.py` 也同步修正了 `$` 配平与空公式的统计口径（跳过代码块/备份文件）。
+`scripts\normalize_math.py` 会在重排（`clean_md.py`）与保真（`build_preserve.py`）两条路线之前统一修复 MinerU 常见的公式 OCR 畸形：`{cases}` 伪环境还原为可排版的 `cases`（并给条件列补 `\quad` 间距），`\pm \operatorname{od}` 按同余式还原为 `\equiv \pmod{…}`，`^{\wedge}`/`_{-}`/`\text {…}`/裸花括号上划线（`{AB}` → `\overline{AB}`）等上下标与符号伪影修正，拆散的数字与字母合并，`\Sigma(i=1..N)` 转为 `\sum_{i=1}^{N}`、`∅` 导数还原为 `\Phi`、移位 `x + (x 1)` 还原为 `x \ll 1`，并处理正文里被当成公式定界符的汇编寄存器（`$r3`）与跨行断裂的行内公式。MinerU 在表格里用 `<eq>…</eq>` 标记的公式也会在转 Markdown 表格时恢复成 `$…$`（`clean_md.py`）。`quality_check.py` 也同步修正了 `$` 配平与空公式的统计口径（跳过代码块/备份文件）。
+
+### 小表格 / 图表保留为图片
+
+重排路线在 `md_from_json.py` 里对 `table` 块做尺寸判断：高度 ≤ 96pt 或宽度 ≤ 160pt 的小表格 / 图表不转成 Markdown 文本，而是直接嵌入原书裁图（`--small-table-max-h` / `--small-table-max-w` 可调，环境变量 `BOOKFORGE_SMALL_TABLE_MAX_H_PT` / `BOOKFORGE_SMALL_TABLE_MAX_W_PT` 亦可；`--no-small-table-image` 可关闭）。这样小字号符号、上下标、示意图和表格不会被 OCR 成错字，大表格仍保留为可检索的文本表格。
 
 ## 目录
 

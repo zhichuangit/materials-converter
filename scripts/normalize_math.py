@@ -148,15 +148,152 @@ def _fix_sigma(latex: str) -> str:
 
 
 def _fix_bmod(latex: str) -> str:
-    """\\pm \\operatorname{od} {12} → \\bmod 12（OCR 把 bmod 拆成了 ± od）。"""
+    """修复 OCR 把 bmod / pmod 认成 ± od 的问题。
+
+    - ``- 4 + 8 \\pm \\operatorname{od}{12}`` → ``-4 \\equiv 8 \\pmod{12}``
+    - ``= 1 6 4 \\pm od{1 2}`` → ``= 16 \\equiv 4 \\pmod{12}``（拆开 16 和余数 4）
+    - 其余 ``\\pm od{12}`` → ``\\pmod{12}``
+    """
+    OD = r"(?:\\operatorname\s*\{\s*od\s*\}|od)"
+
+    def _equiv_plus(m: re.Match) -> str:
+        a = re.sub(r"\s+", "", m.group(1))
+        b = re.sub(r"\s+", "", m.group(2))
+        mod = re.sub(r"\s+", "", m.group(3))
+        try:
+            if int(a) % int(mod) != int(b) % int(mod):
+                return m.group(0)
+        except Exception:
+            return m.group(0)
+        return f"{a} \\equiv {b} \\pmod{{{mod}}}"
+
+    # 1) a + b ± od{m}（同余等价式）
     latex = re.sub(
-        r"\\pm\s*(?:\\operatorname\s*\{\s*od\s*\}|od)\s*\\\{\s*([^{}]*?)\s*\\\}",
-        r"\\bmod \1",
+        r"(-?\s*\d+(?:\s+\d+)*)\s*\+\s*(\d+(?:\s+\d+)*)\s*\\pm\s+" + OD + r"\s*\\\{\s*((?:\d\s*)+)\\\}",
+        _equiv_plus, latex,
+    )
+
+    # 2) = 1 6 4 ± od{1 2} → = 16 ≡ 4 (mod 12)：拆最后一位作余数，并校验同余
+    def _equiv_digits(m: re.Match) -> str:
+        digits = re.sub(r"\s+", "", m.group(1))
+        mod = re.sub(r"\s+", "", m.group(2))
+        if len(digits) < 3:
+            return m.group(0)
+        left, right = digits[:-1], digits[-1]
+        try:
+            if int(left) % int(mod) != int(right):
+                return m.group(0)
+        except Exception:
+            return m.group(0)
+        return f"= {left} \\equiv {right} \\pmod{{{mod}}}"
+
+    latex = re.sub(
+        r"=\s*((?:\d\s+){2,}\d)\s*\\pm\s+" + OD + r"\s*\\\{\s*((?:\d\s*)+)\\\}",
+        _equiv_digits, latex,
+    )
+
+    # 3) 已归一化过的残留：-4 + 8 \bmod 12 / = 164 \bmod 12
+    latex = re.sub(
+        r"(-?\s*\d+)\s*\+\s*(\d+)\s*\\bmod\s*\{?(\d+)\}?",
+        lambda m: _equiv_plus(m) if int(re.sub(r"\s+", "", m.group(1))) % int(m.group(3)) == int(m.group(2)) % int(m.group(3)) else m.group(0),
         latex,
     )
-    latex = re.sub(r"\\pm\s*(?:\\operatorname\s*\{\s*od\s*\}|od)\b", r"\\bmod ", latex)
+
+    def _equiv_bmod_merged(m: re.Match) -> str:
+        digits, mod = m.group(1), m.group(2)
+        if len(digits) < 3:
+            return m.group(0)
+        left, right = digits[:-1], digits[-1]
+        try:
+            if int(left) % int(mod) != int(right):
+                return m.group(0)
+        except Exception:
+            return m.group(0)
+        return f"= {left} \\equiv {right} \\pmod{{{mod}}}"
+
+    latex = re.sub(r"=\s*(\d{3,})\s*\\bmod\s*\{?(\d+)\}?", _equiv_bmod_merged, latex)
+
+    # 4) 其余 ± od{m} 或 \operatorname{od}（必须带空格，避免误伤 \pmod）
+    latex = re.sub(
+        r"\\pm\s+" + OD + r"\s*\\\{\s*([^{}]*?)\s*\\\}",
+        lambda m: r"\pmod{" + re.sub(r"\s+", "", m.group(1)) + "}",
+        latex,
+    )
+    latex = re.sub(r"\\pm\s+" + OD + r"\b", r"\\bmod ", latex)
     latex = re.sub(r"\\operatorname\s*\{\s*od\s*\}", r"\\bmod", latex)
     return latex
+
+
+def _fix_lost_overlines(latex: str) -> str:
+    """OCR 常把上划线（非/反变量）丢成裸花括号：{AB} → \\overline{AB}。
+
+    只在纯逻辑/布尔等式里做（含 =、不含分式/文本/环境/上下标之外的命令），
+    避免误伤 \\frac{..}{..}、\\mathrm{..} 这类正常分组。
+    """
+    if "=" not in latex or re.search(r"\\frac|\\sqrt|\\text|\\begin|\\sum|\\int|\\left|\\right", latex):
+        return latex
+
+    latex = latex.replace(r"\{", "{").replace(r"\}", "}")
+
+    # 只匹配位于行首、=、+ 后面的裸分组；用括号配对扫描，支持嵌套上下标
+    out: list[str] = []
+    i, n = 0, len(latex)
+    while i < n:
+        ch = latex[i]
+        if ch == "{" and (i == 0 or latex[i - 1] in " \t\n=+"):
+            depth, j = 1, i + 1
+            while j < n and depth:
+                if latex[j] == "{":
+                    depth += 1
+                elif latex[j] == "}":
+                    depth -= 1
+                j += 1
+            if depth == 0:
+                body = latex[i + 1:j - 1].strip()
+                ok = bool(body) and bool(re.search(r"[A-Za-z]", body))
+                ok = ok and not (set(re.findall(r"\\[A-Za-z]+", body)) - {"\\mathrm", "\\oplus"})
+                ok = ok and bool(re.fullmatch(r"[A-Za-z0-9\s+\\{}_^\-]*", body))
+                if ok:
+                    out.append(r"\overline{" + body + "}")
+                    i = j
+                    continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _fix_misc_formulas(s: str) -> str:
+    """几类可确定的 OCR 符号错误修复。"""
+    # 重复关系符：\le \le → \le
+    s = re.sub(r"\\(le|ge|ne)\s*\\\1", r"\\\1", s)
+    # cases 的分段条件与表达式之间留出明显空隙，避免 2^{N+1}+X 与 -2^N≤X<0 粘在一起
+    if "\\begin{cases}" in s:
+        s = re.sub(r"&(?!\s*\\quad)", r"& \\quad ", s)
+    # 伪 cases 残尾：\end{cases} {cases}
+    s = re.sub(r"(\\end\{cases\})\s*(?:\{cases\}|\\\{\s*cases\s*\\\})", r"\1", s)
+    s = re.sub(r"\\\{\s*cases\s*\\\}", "", s)
+    # 原码整数分支：0, x → 0, X；2^N + X = 2^N + |X| → 2^N - X = 2^N + |X|
+    s = re.sub(r"\b0,\s*x\s*&", "0, X &", s)
+    s = re.sub(r"(2\^\{?N\}?)\s*\+\s*X\s*=\s*\1\s*\+\s*\|\s*X\s*\|", r"\1 - X = \1 + | X |", s)
+    # 导数里的空集符号其实是 Φ：d∅/dt → dΦ/dt
+    s = re.sub(r"\\mathrm\{d\}\s*\\emptyset\s*/\s*\\mathrm\{dt\}", r"\\mathrm{d}\\Phi/\\mathrm{dt}", s)
+    s = re.sub(r"\bd\s*\\emptyset\s*/\s*dt\b", r"\\mathrm{d}\\Phi/\\mathrm{d}t", s)
+    # x × 3 = x + (x 1) → x × 3 = x + (x << 1)
+    s = re.sub(r"\(\s*([A-Za-z])\s+1\s*\)", r"(\1 \\ll 1)", s)
+    # B6_MASK = 1 6 → B6_MASK = 1 << 6
+    s = re.sub(r"B\s*6\s*(?:\\backslash\s*)?\\?_\s*M\s*A\s*S\s*K\s*=\s*1\s+6\b", r"\\text{B6\\_MASK} = 1 \\ll 6", s)
+    s = re.sub(r"B6_MASK\s*=\s*16\b", r"\\text{B6\\_MASK} = 1 \\ll 6", s)
+    # CRC 等式：M(x)·x^k + R(x) = Q(x)·G(x) → M(x)·x^k = Q(x)·G(x) + R(x)
+    M = r"(?:\\mathrm\{M\}|M)"; X = r"(?:\\mathrm\{x\}|x)"
+    K = r"\{?(?:\\mathrm\{k\}|k)\}?"
+    s = re.sub(
+        M + r"\s*\(\s*" + X + r"\s*\)\s*\\cdot\s*" + X + r"\^" + K + r"\s*\+\s*(?:\\mathrm\{R\}|R)\s*\(\s*" + X + r"\s*\)\s*=\s*(?:\\mathrm\{Q\}|Q)\s*\(\s*" + X + r"\s*\)\s*\\cdot\s*(?:\\mathrm\{G\}|G)\s*\(\s*" + X + r"\s*\)",
+        r"M(x) \\cdot x^k = Q(x) \\cdot G(x) + R(x)", s,
+    )
+    # 加速比 / 吞吐率分母漏括号
+    s = re.sub(r"/\s*\(([^()]*)\)\s*(?:\\mathrm\{T\}|T)\b", r"/((\1) \\mathrm{T})", s)
+    s = re.sub(r"=\s*(?:\\mathrm\{nk\}|nk)\s*/\s*(?:\\mathrm\{k\}|k)\s*\+\s*(?:\\mathrm\{n\}|n)\s*-\s*1\b", r"= nk / (k + n - 1)", s)
+    return s
 
 
 def normalize_latex(src: str) -> str:
@@ -187,6 +324,7 @@ def normalize_latex(src: str) -> str:
     # 3) 取模 / 求和
     s = _fix_bmod(s)
     s = _fix_sigma(s)
+    s = _fix_misc_formulas(s)
 
     # 4) \theta 当 0 用（只在下标位/明显数值位替换）
     s = re.sub(r"([_^])\s*\\theta\b", r"\1 0", s)
@@ -206,6 +344,8 @@ def normalize_latex(src: str) -> str:
 
     # 6) \mathrm{...} 里夹着下标时拆开
     s = _expand_mathrm_scripts(s)
+    s = _fix_misc_formulas(s)
+    s = _fix_lost_overlines(s)
     return s.strip()
 
 

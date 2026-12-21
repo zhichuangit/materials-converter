@@ -21,7 +21,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from normalize_math import normalize_markdown
+from normalize_math import normalize_latex, normalize_markdown
 
 RE_DIV_OPEN = re.compile(r"<div[^>]*docvortex[^>]*>", re.I)
 RE_DIV_CLOSE = re.compile(r"</div>", re.I)
@@ -97,6 +97,8 @@ class TableParser(HTMLParser):
         self._row: list[tuple[str, int]] | None = None
         self._cell: list[str] | None = None
         self._span = 1
+        self._eq_depth = 0
+        self._eq_buf: list[str] = []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -105,11 +107,23 @@ class TableParser(HTMLParser):
         elif tag in ("td", "th"):
             self._cell = []
             self._span = int(a.get("colspan") or 1)
+        elif tag == "eq":
+            self._eq_depth += 1
+            if self._eq_depth == 1:
+                self._eq_buf = []
         elif tag == "br" and self._cell is not None:
             self._cell.append(" ")
 
     def handle_endtag(self, tag):
-        if tag in ("td", "th") and self._cell is not None and self._row is not None:
+        if tag == "eq" and self._eq_depth:
+            self._eq_depth -= 1
+            if self._eq_depth == 0 and self._cell is not None:
+                math = normalize_latex("".join(self._eq_buf).strip())
+                if math:
+                    # MinerU 用 <eq> 标记表格里的公式，丢掉标签会变成裸 b_{31}、丢了下标/符号
+                    self._cell.append(f"${math}$")
+                self._eq_buf = []
+        elif tag in ("td", "th") and self._cell is not None and self._row is not None:
             text = re.sub(r"\s+", " ", "".join(self._cell)).strip()
             self._row.append((text, self._span))
             self._cell = None
@@ -120,7 +134,9 @@ class TableParser(HTMLParser):
             self._row = None
 
     def handle_data(self, data):
-        if self._cell is not None:
+        if self._eq_depth:
+            self._eq_buf.append(data)
+        elif self._cell is not None:
             self._cell.append(data)
 
 

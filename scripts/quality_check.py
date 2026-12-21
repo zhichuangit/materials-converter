@@ -37,7 +37,7 @@ KNOWN_PREFIX = (
     "label", "tag", "nonumber", "notag", "displaystyle", "limits", "binom", "choose",
     "sinh", "cosh", "tanh", "arcsin", "arccos", "arctan", "exp", "max", "min", "sup",
     "inf", "det", "dim", "ker", "deg", "gcd", "bmod", "pmod", "mod",
-    "le", "ge", "ne", "lt", "gt", "neg", "colon", "leftarrow", "rightarrow",
+    "le", "ge", "ne", "lt", "gt", "ll", "gg", "neg", "colon", "leftarrow", "rightarrow",
     "wedge", "vee", "backslash", "xleftarrow", "xrightarrow", "overset", "underset",
     "stackrel", "substack", "mathbb", "mathfrak", "mathbf", "boldsymbol", "bm",
     "limits", "nolimits", "phantom", "hphantom", "vphantom", "color", "boxed",
