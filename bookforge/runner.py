@@ -473,7 +473,7 @@ class JobManager:
                 stage_dir.mkdir(parents=True, exist_ok=True)
                 S.mineru_parse(pdf, zip_tmp, tier, ocr, None, log_path,
                                on_line=lambda ln: (lambda f: set_p(f if f is not None else 0.02, c))(S.parse_tqdm_fraction(ln)),
-                               cancel=cancel)
+                               cancel=cancel, timeout=S.parse_chunk_timeout(pages))
                 S.unzip_file(zip_tmp, stage_dir)
                 zip_tmp.unlink(missing_ok=True)
                 if cancel.is_set():
@@ -527,7 +527,7 @@ class JobManager:
             try:
                 S.mineru_parse(pdf, zip_path, tier, ocr, f"{c['page_from']}-{c['page_to']}", log_path,
                                on_line=lambda ln, cc=c: (lambda f: set_p(f if f is not None else 0.02, cc))(S.parse_tqdm_fraction(ln)),
-                               cancel=cancel)
+                               cancel=cancel, timeout=S.parse_chunk_timeout(span))
                 db.run("Update chunks Set status='done', duration_s=? Where book_id=? And idx=?",
                        (round(time.time() - t0, 1), book["id"], c["idx"]))
                 done_pages += span

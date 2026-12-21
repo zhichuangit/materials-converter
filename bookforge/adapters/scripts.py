@@ -155,8 +155,26 @@ def parse_tqdm_fraction(line: str) -> float | None:
     return max(0.0, min(1.0, cur / total))
 
 
+def parse_chunk_timeout(span_pages: int) -> float:
+    """解析超时：按页数给足预算（默认每页 300s，至少 1 小时）。
+
+    扫描件整页 VLM OCR 在消费级显卡上约 1～1.5 分钟/页，100 页一段需要 2 小时上下，
+    原先写死的 3600s 必然在段中途被杀。可用环境变量 BOOKFORGE_MINERU_TIMEOUT 覆盖
+    （单位秒，0 表示不设超时）；取消任务仍走 cancel 事件，不受该超时影响。
+    """
+    env = os.environ.get("BOOKFORGE_MINERU_TIMEOUT", "").strip()
+    if env:
+        try:
+            return max(0.0, float(env))
+        except ValueError:
+            pass
+    return max(3600.0, max(1, int(span_pages)) * 300.0)
+
+
 def mineru_parse(pdf: Path, out_zip: Path, tier: str, ocr_mode: str, pages: str | None,
-                 log_path: Path, on_line=None, cancel=None, timeout: float = 3600) -> None:
+                 log_path: Path, on_line=None, cancel=None, timeout: float | None = None) -> None:
+    if timeout is None:
+        timeout = parse_chunk_timeout(0)
     args = [config.PYTHON, "-m", config.MINERU_MODULE, "parse", str(pdf), "-o", str(out_zip),
             "--format", "zip", "--tier", tier, "--ocr-mode", ocr_mode]
     if pages:
