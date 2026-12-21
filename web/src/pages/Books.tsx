@@ -233,7 +233,7 @@ export default function Books() {
                 <tr><td colSpan={10} className="py-14 text-center text-ink-muted border-b-0">
                   <span className="mx-auto mb-3 w-12 h-12 rounded-[14px] bg-surface-2 text-ink-soft grid place-items-center"><FileText size={22} /></span>
                   <div className="text-[14px] font-medium text-ink">{books.length === 0 ? '书库为空' : '没有符合筛选条件的图书'}</div>
-                  <div className="text-xs mt-1">{books.length === 0 ? '点击右上角「上传图书」（支持 PDF / Word / 多张图片）或「导入文件夹」添加图书' : '试试调整搜索关键词或筛选条件'}</div>
+                  <div className="text-xs mt-1">{books.length === 0 ? '点击右上角「上传图书」（支持 PDF / Word / Markdown / 多张图片）或「导入文件夹」添加图书' : '试试调整搜索关键词或筛选条件'}</div>
                 </td></tr>
               )}
               {shown.map((b) => (

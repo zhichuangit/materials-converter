@@ -68,7 +68,7 @@ def builtin_config() -> dict:
         v = db.get_setting(k, "") or ""
         return v if v in ok else ""
     cfg: dict[str, Any] = {
-        "layout": s("default_layout", LAYOUT_OK),
+        "layout": s("default_layout", LAYOUT_OK) or "preserve",  # 默认保真版式
         "tier": s("default_tier", TYPES_OK),
         "ocr_mode": s("default_ocr_mode", OCR_OK),
         "chunk_pages": None,

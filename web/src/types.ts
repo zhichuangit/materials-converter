@@ -119,7 +119,7 @@ export interface BookDetail extends Omit<BookListItem, 'phase'> {
   checklist_available: boolean
   duplicate?: boolean
   profile_error?: string
-  upload_kind?: 'pdf' | 'word' | 'image'
+  upload_kind?: 'pdf' | 'word' | 'image' | 'md'
   upload_note?: string
   origin_path?: string | null
   writeback?: { enabled: boolean; mode: 'replace' | 'new'; suffix: string } | null

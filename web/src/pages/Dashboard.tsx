@@ -125,7 +125,7 @@ export default function Dashboard() {
             <table className="w-full text-[13px]">
               <thead><tr><th className="th w-[104px]">任务</th><th className="th">图书</th><th className="th w-[92px]">状态</th><th className="th w-[26%] min-w-[150px]">进度</th><th className="th w-[104px]">耗时</th></tr></thead>
               <tbody>
-                {jobs.length === 0 && <tr><td colSpan={5} className="td text-center text-ink-muted py-10 border-b-0">还没有任务。上传一本 PDF 开始第一本书。</td></tr>}
+                {jobs.length === 0 && <tr><td colSpan={5} className="td text-center text-ink-muted py-10 border-b-0">还没有任务。点击右上角「上传图书」开始第一本书。</td></tr>}
                 {jobs.map((j) => {
                   const bk = books.find((b) => b.id === j.book_id)
                   const dur = j.finished_at ? durSeconds(j.started_at, j.finished_at) : null
@@ -165,7 +165,7 @@ export default function Dashboard() {
             <div className="rounded-lg border border-dashed border-line bg-gradient-to-b from-surface-2/50 to-white px-6 py-9 text-center">
               <span className="mx-auto w-12 h-12 rounded-[14px] bg-primary-soft text-primary grid place-items-center"><UploadCloud size={22} /></span>
               <div className="mt-3 text-[14.5px] font-semibold text-ink">书库还是空的</div>
-              <div className="mt-1 text-[13px] text-ink-muted">点击右上角「上传图书」添加单本书（支持 PDF、Word，或多张图片合并成一本），或用「导入文件夹」批量导入整个文件夹（可自动排队、自动回写）。</div>
+              <div className="mt-1 text-[13px] text-ink-muted">点击右上角「上传图书」添加单本书（支持 PDF、Word、Markdown，或多张图片 / 多个 Markdown 合并成一本），或用「导入文件夹」批量导入整个文件夹（可自动排队、自动回写）。</div>
             </div>
           </div>
         ) : (

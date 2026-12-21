@@ -1,33 +1,40 @@
 import { useMemo, useRef, useState } from 'react'
 import {
-  FileText, FileType, FileImage, UploadCloud, CheckCircle2, XCircle, X, ArrowUp, ArrowDown, Images,
+  FileText, FileType, FileCode, FileImage, UploadCloud, CheckCircle2, XCircle, X, ArrowUp, ArrowDown, Images,
 } from 'lucide-react'
 import { Modal, ProgressBar, toast } from './ui'
 import { fmtBytes, uploadWithProgress } from '../api'
 import type { BookDetail } from '../types'
 
-type Mode = 'pdf' | 'word' | 'image'
+type Mode = 'pdf' | 'word' | 'image' | 'md'
 
 const PDF_EXTS = ['.pdf']
 const WORD_EXTS = ['.docx', '.doc']
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.gif']
+const MD_EXTS = ['.md', '.markdown', '.mdown', '.mkd']
 const MAX_IMAGES = 300
+const MAX_MD_FILES = 300
 const MAX_BYTES = 1024 ** 3
 
-const MODES: { key: Mode; label: string; short: string; icon: typeof FileText; accept: string; drop: string; hint: string }[] = [
+const MODES: { key: Mode; label: string; icon: typeof FileText; accept: string; drop: string; hint: string }[] = [
   {
-    key: 'pdf', label: 'PDF 文档', short: 'PDF', icon: FileText, accept: '.pdf,application/pdf',
+    key: 'pdf', label: 'PDF 文档', icon: FileText, accept: '.pdf,application/pdf',
     drop: '把 PDF 拖到这里，或', hint: '单个 PDF，最大 1 GB。上传后自动体检并生成方案。',
   },
   {
-    key: 'word', label: 'Word 文档', short: 'Word', icon: FileType,
+    key: 'word', label: 'Word 文档', icon: FileType,
     accept: '.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword',
     drop: '把 Word 文档拖到这里，或', hint: '单个 .docx / .doc，最大 1 GB。上传后自动转成 PDF，再体检并生成方案。',
   },
   {
-    key: 'image', label: '图片（可多选）', short: '图片', icon: FileImage,
+    key: 'image', label: '图片（多选）', icon: FileImage,
     accept: `${IMAGE_EXTS.join(',')},image/*`,
     drop: '把一张或多张图片拖到这里，或', hint: '可一次选多张（最多 300 张），按文件名自然顺序合并成「一本书」，每张图片一页。',
+  },
+  {
+    key: 'md', label: 'Markdown 文档', icon: FileCode,
+    accept: `${MD_EXTS.join(',')},.md,.markdown,text/markdown,text/x-markdown`,
+    drop: '把一个或多个 Markdown 拖到这里，或', hint: '可一次选多个 .md / .markdown（最多 300 个），按文件名自然顺序合并成「一本书」，再转成 PDF。',
   },
 ]
 
@@ -52,6 +59,8 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
   const inputRef = useRef<HTMLInputElement>(null)
 
   const meta = MODES.find((m) => m.key === mode)!
+  const isMulti = mode === 'image' || mode === 'md'
+  const unit = mode === 'image' ? '张图片' : '个 Markdown 文件'
   const busy = stage === 'uploading' || stage === 'profiling'
   const totalBytes = useMemo(() => picked.reduce((n, f) => n + f.size, 0), [picked])
   const defaultTitle = useMemo(() => {
@@ -73,22 +82,26 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
   function pick(list: FileList | File[] | null | undefined) {
     const arr = Array.from(list || [])
     if (!arr.length) return
-    if (mode === 'image') {
-      const bad = arr.find((f) => !IMAGE_EXTS.includes(extOf(f.name)))
-      if (bad) return fail(`不支持的图片格式：${bad.name}。仅支持 png / jpg / jpeg / webp / bmp / tif / tiff / gif`)
+    if (isMulti) {
+      const okExts = mode === 'image' ? IMAGE_EXTS : MD_EXTS
+      const maxN = mode === 'image' ? MAX_IMAGES : MAX_MD_FILES
+      const bad = arr.find((f) => !okExts.includes(extOf(f.name)))
+      if (bad) return fail(mode === 'image'
+        ? `不支持的图片格式：${bad.name}。仅支持 png / jpg / jpeg / webp / bmp / tif / tiff / gif`
+        : `不支持的文件：${bad.name}。Markdown 仅支持 .md / .markdown / .mdown / .mkd`)
       const merged: File[] = [...picked]
       for (const f of arr) if (!merged.some((x) => sameFile(x, f))) merged.push(f)
-      if (merged.length > MAX_IMAGES) return fail(`一次最多合并 ${MAX_IMAGES} 张图片（当前已选 ${merged.length} 张）`)
-      const sorted = picked.length ? merged : sortNatural(merged)
+      if (merged.length > maxN) return fail(`一次最多合并 ${maxN} ${unit}（当前已选 ${merged.length} 个）`)
+      const sorted = sortNatural(merged)  // 始终按文件名自然排序；之后可在「合并顺序」里手动上移/下移
       const total = sorted.reduce((n, f) => n + f.size, 0)
-      if (total > MAX_BYTES) return fail(`图片总大小 ${fmtBytes(total)} 超过 1 GB 上限`)
+      if (total > MAX_BYTES) return fail(`${mode === 'image' ? '图片' : 'Markdown'}总大小 ${fmtBytes(total)} 超过 1 GB 上限`)
       setErr(''); setStage('idle'); setPicked(sorted)
       return
     }
     if (arr.length > 1) {
       return fail(mode === 'pdf'
         ? 'PDF 一次只能上传一个文件；批量导入请用「导入文件夹」'
-        : 'Word 一次只能上传一个文档；多张图片请切到「图片」标签后一次选中')
+        : 'Word 一次只能上传一个文档；多个 Markdown 或多张图片请切到对应标签后一次选中')
     }
     const f = arr[0]
     const okExts = mode === 'pdf' ? PDF_EXTS : WORD_EXTS
@@ -114,12 +127,16 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
     if (!picked.length) return
     setStage('uploading'); setPct(0); setErr('')
     try {
-      const payload = mode === 'image' ? picked : picked[0]
-      const fields: Record<string, string> = mode === 'image' ? { title: title.trim() } : {}
+      const payload = isMulti ? picked : picked[0]
+      const fields: Record<string, string> = isMulti ? { title: title.trim() } : {}
       const res = await uploadWithProgress<BookDetail>('/api/books/upload', payload, (p) => setPct(p), fields)
       setResult(res); setStage('done')
+      const n = picked.length
+      const doneMsg = isMulti && n > 1
+        ? (mode === 'image' ? `已把 ${n} 张图片合并为一本书并完成体检` : `已把 ${n} 个 Markdown 合并为一本书并完成体检`)
+        : (mode === 'md' ? 'Markdown 已转为图书并完成体检' : '上传并体检完成')
       if (res.profile_error) toast('上传成功，但体检失败：' + res.profile_error, 'warn')
-      else toast(res.duplicate ? '这本书库里已有，已定位到原书' : mode === 'image' && picked.length > 1 ? `已把 ${picked.length} 张图片合并为一本书并完成体检` : '上传并体检完成', 'success')
+      else toast(res.duplicate ? '这本书库里已有，已定位到原书' : doneMsg, 'success')
     } catch (e: any) {
       setErr(e?.message || '上传失败'); setStage('error')
     }
@@ -129,12 +146,14 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
     ? '上传完成，正在把 Word 转成 PDF 并体检（读取页数/页面尺寸/判定图书类型）…'
     : mode === 'image'
       ? `上传完成，正在把 ${picked.length} 张图片合并为 PDF 并体检（读取页数/页面尺寸/判定图书类型）…`
-      : '上传完成，正在体检（读取页数/页面尺寸/判定图书类型）…'
+      : mode === 'md'
+        ? `上传完成，正在把 ${picked.length > 1 ? `${picked.length} 个 Markdown 合并并` : 'Markdown '}转成 PDF、体检（读取页数/页面尺寸/判定图书类型）…`
+        : '上传完成，正在体检（读取页数/页面尺寸/判定图书类型）…'
   const startLabel = stage === 'uploading' ? (pct === 100 ? '处理中…' : '上传中…')
-    : mode === 'image' && picked.length > 1 ? `合并上传（${picked.length} 张）` : '开始上传'
+    : isMulti && picked.length > 1 ? `合并上传（${picked.length} ${mode === 'image' ? '张' : '个'}）` : '开始上传'
 
   return (
-    <Modal open={open} onClose={close} title="上传图书" width={560}
+    <Modal open={open} onClose={close} title="上传图书" width={640}
       footer={stage === 'done' && result ? (
         <>
           <button className="btn-ghost" onClick={() => { reset() }}>继续上传</button>
@@ -165,15 +184,16 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
       ) : (
         <div className="space-y-3">
           {/* 素材类型切换 */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-surface-2" role="tablist" aria-label="上传类型">
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-md bg-surface-2" role="tablist" aria-label="上传类型">
             {MODES.map((m) => {
               const Icon = m.icon
               const active = m.key === mode
               return (
                 <button key={m.key} type="button" role="tab" aria-selected={active} disabled={busy}
                   onClick={() => switchMode(m.key)}
-                  className={`flex items-center justify-center gap-1.5 h-8 rounded-[6px] text-[13px] transition-all disabled:opacity-60 ${active ? 'bg-white text-primary font-semibold shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'text-ink-muted hover:text-ink'}`}>
-                  <Icon size={15} />{m.label}
+                  title={m.label}
+                  className={`flex items-center justify-center gap-1.5 h-8 px-1 rounded-[6px] text-[13px] whitespace-nowrap transition-all disabled:opacity-60 ${active ? 'bg-white text-primary font-semibold shadow-[0_1px_2px_rgba(0,0,0,.08)]' : 'text-ink-muted hover:text-ink'}`}>
+                  <Icon size={15} className="shrink-0" /><span className="truncate">{m.label}</span>
                 </button>
               )
             })}
@@ -185,13 +205,13 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
             onDrop={(e) => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files) }}
             onClick={() => inputRef.current?.click()}
             className={`border-2 border-dashed rounded-md px-5 py-7 text-center cursor-pointer transition-colors ${drag ? 'border-primary bg-primary-soft/60' : 'border-line hover:border-primary/50 hover:bg-surface-2/50'}`}>
-            <input ref={inputRef} type="file" accept={meta.accept} multiple={mode === 'image'} className="hidden"
+            <input ref={inputRef} type="file" accept={meta.accept} multiple={isMulti} className="hidden"
               onChange={(e) => { pick(e.target.files); e.target.value = '' }} />
 
-            {mode === 'image' && picked.length > 0 ? (
+            {isMulti && picked.length > 0 ? (
               <div className="flex flex-col items-center gap-1.5 text-sm">
-                <Images size={24} className="text-primary" />
-                <div><span className="font-medium">已选 {picked.length} 张图片</span><span className="text-ink-muted"> · 共 {fmtBytes(totalBytes)}</span></div>
+                {mode === 'image' ? <Images size={24} className="text-primary" /> : <FileCode size={24} className="text-primary" />}
+                <div><span className="font-medium">已选 {picked.length} {unit}</span><span className="text-ink-muted"> · 共 {fmtBytes(totalBytes)}</span></div>
                 <div className="text-xs text-ink-muted">点击或拖入可继续添加；下方可调整顺序</div>
               </div>
             ) : picked.length > 0 ? (
@@ -209,20 +229,24 @@ export default function UploadModal({ open, onClose, onDone }: { open: boolean; 
             )}
           </div>
 
-          {/* 多图：书名 + 合并顺序 */}
-          {mode === 'image' && picked.length > 0 && (
+          {/* 多文件（图片 / Markdown）：书名 + 合并顺序 */}
+          {isMulti && picked.length > 0 && (
             <>
               <div>
                 <label className="label">合成后的书名（可选）</label>
                 <input className="input w-full mt-1" value={title} maxLength={80}
-                  placeholder={defaultTitle ? `留空则用第一张图名：${defaultTitle}` : '留空则用第一张图名'}
+                  placeholder={defaultTitle ? `留空则用第一个文件名：${defaultTitle}` : '留空则用第一个文件名'}
                   onChange={(e) => setTitle(e.target.value)} />
-                <div className="text-[11.5px] text-ink-muted mt-1">所有图片会合并成「一本书」：按下面顺序，每张图片一页，后续体检 / 解析 / 重建都只针对这一个结果。</div>
+                <div className="text-[11.5px] text-ink-muted mt-1">
+                  {mode === 'image'
+                    ? '所有图片会合并成「一本书」：按下面顺序，每张图片一页，后续体检 / 解析 / 重建都只针对这一个结果。'
+                    : '所有 Markdown 会按下面顺序拼接成一份文档，再转成 PDF 成为「一本书」，后续体检 / 解析 / 重建都只针对这一个结果。'}
+                </div>
               </div>
               <div className="border border-line rounded-md overflow-hidden">
                 <div className="flex items-center justify-between px-3 py-2 bg-surface-2 text-xs text-ink-muted">
-                  <span>合并顺序（默认按文件名自然排序）</span>
-                  <span className="font-mono">{picked.length} 页</span>
+                  <span>{mode === 'image' ? '合并顺序（默认按文件名自然排序）' : '合并顺序（按文件名自然排序后依次拼接）'}</span>
+                  <span className="font-mono">{picked.length} {mode === 'image' ? '页' : '个文件'}</span>
                 </div>
                 <ul className="max-h-44 overflow-auto divide-y divide-line/60">
                   {picked.map((f, i) => (

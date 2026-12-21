@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""上传前的格式归一：Word(.docx/.doc) → PDF；多张图片 → 合并成一份 PDF。
+"""上传前的格式归一：Word(.docx/.doc) / Markdown → PDF；多张图片 → 合并成一份 PDF。
 
 上传入口统一把非 PDF 素材先转成「一个 PDF」，后面的体检 / 方案 / 解析 / 重建
 流水线完全不需要区分来源。
@@ -14,10 +14,13 @@ from . import config
 
 WORD_EXTS = (".docx", ".doc")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif")
+MD_EXTS = (".md", ".markdown", ".mdown", ".mkd")
 MAX_IMAGES = 300
+MAX_MD_FILES = 300
 
 WORD_LABEL = "Word（.docx / .doc）"
 IMAGE_LABEL = "图片（.png / .jpg / .jpeg / .webp / .bmp / .tif / .gif）"
+MD_LABEL = "Markdown（.md / .markdown）"
 
 
 class IngestError(Exception):
@@ -92,6 +95,127 @@ def docx_to_pdf(src: Path, out_dir: Path, timeout: int = 300) -> Path:
             422,
         )
     return out
+
+
+# ---------------------------------------------------------------- Markdown → PDF
+
+def _read_text_any(path: Path) -> str:
+    """读取文本文件：优先 UTF-8（含 BOM），失败再试 GB18030，最后按 UTF-8 容错。"""
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def merge_markdown(files: list[tuple[str, Path]], out_md: Path) -> str:
+    """把多个 Markdown 按给定顺序拼成一个 Markdown 文件（空行分隔），返回合并后的文本。"""
+    parts: list[str] = []
+    for name, path in files:
+        text = _read_text_any(path).replace("\r\n", "\n").replace("\r", "\n").strip()
+        if text:
+            parts.append(text)
+    if not parts:
+        raise IngestError("MD_EMPTY", "Markdown 文件内容为空，没有可处理的文字", 422)
+    merged = "\n\n".join(parts) + "\n"
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text(merged, encoding="utf-8")
+    return merged
+
+
+def markdown_to_pdf(md_path: Path, out_dir: Path, timeout: int = 180) -> Path:
+    """Markdown →（pandoc）docx →（LibreOffice）PDF，返回 PDF 路径。
+
+    走 docx 中转可以复用 Word 那条已经验证过的 LibreOffice 转换链路，
+    并且 pandoc 会把 $...$ 公式转成 OMML、表格转成 Word 表格，再由 LibreOffice 正常渲染。
+    """
+    pandoc = config.find_pandoc()
+    if not pandoc:
+        raise IngestError(
+            "NO_PANDOC",
+            "服务器上没有找到 pandoc，无法把 Markdown 转成 PDF。请安装 pandoc（winget install JohnMacFarlane.Pandoc）或检查 PATH。",
+            501,
+        )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    docx = out_dir / "markdown.docx"
+    cmd = [
+        pandoc, str(md_path), "-f", "markdown+tex_math_dollars+pipe_tables",
+        "-t", "docx", "-o", str(docx),
+        "--metadata", "lang=zh-CN",
+    ]
+    try:
+        p = subprocess.run(
+            cmd, capture_output=True, timeout=timeout, env=config.base_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        raise IngestError("MD_CONVERT_TIMEOUT", f"Markdown 转文档超时（超过 {timeout} 秒），内容可能过大", 422)
+    except OSError as e:
+        raise IngestError("MD_CONVERT_FAIL", f"无法启动 pandoc：{e}", 500)
+    if p.returncode != 0 or not docx.exists():
+        tail = ((p.stderr or b"") + (p.stdout or b"")).decode("utf-8", errors="replace").strip()[-300:]
+        raise IngestError("MD_CONVERT_FAIL", "Markdown 转换失败" + (f"（{tail}）" if tail else ""), 422)
+    _normalize_md_docx(docx)
+    return docx_to_pdf(docx, out_dir)
+
+
+def _normalize_md_docx(docx: Path) -> None:
+    """修正 pandoc 默认 docx 的版式：显式西文/中文字体（避免 LibreOffice 把西文渲染成斜体），并设为 A4 页面。
+
+    只改 word/styles.xml 的字体声明与 word/document.xml 的节页面尺寸，其它部件原样拷贝。
+    """
+    import zipfile
+
+    try:
+        zin = zipfile.ZipFile(docx)
+    except (OSError, zipfile.BadZipFile):
+        return
+    tmp = docx.with_suffix(".norm.docx")
+    try:
+        with zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "word/styles.xml":
+                    s = data.decode("utf-8")
+                    # 正文：西文 Times New Roman，中文宋体；标题（major）：西文 Arial，中文黑体
+                    s = re.sub(
+                        r'<w:rFonts w:asciiTheme="majorHAnsi" w:eastAsiaTheme="majorEastAsia" w:hAnsiTheme="majorHAnsi" w:cstheme="majorBidi"([^/]*)/>',
+                        r'<w:rFonts w:ascii="Arial" w:eastAsia="SimHei" w:hAnsi="Arial" w:cs="Arial"\1/>', s)
+                    s = re.sub(
+                        r'<w:rFonts w:asciiTheme="[^"]*" w:eastAsiaTheme="[^"]*" w:hAnsiTheme="[^"]*" w:cstheme="[^"]*"([^/]*)/>',
+                        r'<w:rFonts w:ascii="Times New Roman" w:eastAsia="SimSun" w:hAnsi="Times New Roman" w:cs="Times New Roman"\1/>', s)
+                    s = re.sub(
+                        r'<w:rFonts w:asciiTheme="majorHAnsi" w:hAnsiTheme="majorHAnsi"([^/]*)/>',
+                        r'<w:rFonts w:ascii="Arial" w:eastAsia="SimHei" w:hAnsi="Arial"\1/>', s)
+                    s = re.sub(
+                        r'<w:rFonts w:asciiTheme="[^"]*" w:hAnsiTheme="[^"]*"([^/]*)/>',
+                        r'<w:rFonts w:ascii="Times New Roman" w:eastAsia="SimSun" w:hAnsi="Times New Roman"\1/>', s)
+                    data = s.encode("utf-8")
+                elif item.filename == "word/document.xml":
+                    d = data.decode("utf-8")
+
+                    def _fix_sect(m: re.Match) -> str:
+                        blk = m.group(0)
+                        pg = '<w:pgSz w:w="11906" w:h="16838"/>'
+                        mar = '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
+                        if "<w:pgSz" in blk:
+                            blk = re.sub(r'<w:pgSz[^>]*/>', pg, blk, count=1)
+                        else:
+                            blk = re.sub(r'(<w:sectPr[^>]*>)', r'\1' + pg, blk, count=1)
+                        if "<w:pgMar" in blk:
+                            blk = re.sub(r'<w:pgMar[^>]*/>', mar, blk, count=1)
+                        else:
+                            blk = blk.replace(pg, pg + mar, 1)
+                        return blk
+
+                    d = re.sub(r'<w:sectPr[^>]*>.*?</w:sectPr>', _fix_sect, d, flags=re.S)
+                    data = d.encode("utf-8")
+                zout.writestr(item, data)
+        tmp.replace(docx)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- 图片 → PDF

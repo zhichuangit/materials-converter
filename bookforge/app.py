@@ -184,7 +184,7 @@ def book_detail(b: dict) -> dict:
         if plan.get("ocr_mode") not in OCR_OK:
             plan["ocr_mode"] = "auto"
         if plan.get("layout") not in LAYOUT_OK:
-            plan["layout"] = "reflow"
+            plan["layout"] = "preserve"
         if plan.get("chunk_pages") in (None, ""):
             plan["chunk_pages"] = 0
     chunks = db.rows("Select * From chunks Where book_id=? Order By idx", (b["id"],))
@@ -417,7 +417,7 @@ def system_status():
 
 
 SETTING_DEFAULTS = {
-    "default_layout": "",        # "" = 跟随脚本推荐
+    "default_layout": "preserve",  # 默认保真版式；要电子书重排才改成 reflow
     "default_tier": "",
     "default_ocr_mode": "",
     "default_chunk_pages": "",   # "" = 跟随推荐；否则 0–1000 整数
@@ -430,6 +430,8 @@ def _read_settings() -> dict:
     for k, dv in SETTING_DEFAULTS.items():
         v = db.get_setting(k, dv)
         out[k] = dv if v is None else v
+    if out.get("default_layout") not in LAYOUT_OK:
+        out["default_layout"] = "preserve"  # 旧数据里的空值 / 非法值一律按默认保真处理
     try:
         out["text_rules"] = json.loads(out.get("text_rules") or "[]")
     except Exception:
@@ -556,9 +558,9 @@ async def put_settings(body: dict):
     if "default_layout" in body:
         v = body["default_layout"] or ""
         if v not in ("", "preserve", "reflow"):
-            errs.append("默认排版路线只能是 跟随推荐 / preserve / reflow")
+            errs.append("默认排版路线只能是 preserve（保真版式）/ reflow（重排流式）")
         else:
-            updates["default_layout"] = v
+            updates["default_layout"] = v or "preserve"  # 留空按默认保真版式
     if "default_tier" in body:
         v = body["default_tier"] or ""
         if v not in ("",) + TYPES_OK:
@@ -605,12 +607,14 @@ async def upload_book(
     files: list[UploadFile] | None = File(None),
     title: str = Form(""),
 ):
-    """上传图书。支持三种素材，最终都归一成一个 PDF 再走体检/方案：
+    """上传图书。支持四种素材，最终都归一成一个 PDF 再走体检/方案：
 
     - PDF：单个 .pdf 直接用；
     - Word：单个 .docx / .doc，用 LibreOffice 转成 PDF；
-    - 图片：一张或多张，按文件名自然排序后合并成一个多页 PDF（一张图一页）。
-      多张图片只生成「一本书 / 一个结果」，可用 title 指定合成后的书名。
+    - 图片：一张或多张，按文件名自然排序后合并成一个多页 PDF（一张图一页）；
+    - Markdown：一个或多个 .md / .markdown，按文件名自然排序拼接成一个 Markdown，
+      再经 pandoc → docx → LibreOffice 转成 PDF。
+    图片和 Markdown 多文件时只生成「一本书 / 一个结果」，可用 title 指定合成后的书名。
     """
     ups = ([file] if file is not None else []) + list(files or [])
     if not ups:
@@ -625,27 +629,31 @@ async def upload_book(
             kinds.append("word")
         elif ext in ingest.IMAGE_EXTS:
             kinds.append("image")
+        elif ext in ingest.MD_EXTS:
+            kinds.append("md")
         else:
             kinds.append("")
     for n, k in zip(names, kinds):
         if not k:
             raise HTTPException(status_code=400, detail={
                 "code": "UNSUPPORTED_TYPE",
-                "message": f"不支持的文件类型：{n}。只支持 PDF、{ingest.WORD_LABEL}、{ingest.IMAGE_LABEL}",
+                "message": f"不支持的文件类型：{n}。只支持 PDF、{ingest.WORD_LABEL}、{ingest.MD_LABEL}、{ingest.IMAGE_LABEL}",
             })
     kind_set = set(kinds)
     if len(kind_set) > 1:
         raise HTTPException(status_code=400, detail={
             "code": "MIXED_TYPES",
-            "message": "一次只能上传同一类素材（PDF / Word / 图片请分开上传）；多张图片可以一次选中，会合并成一本书",
+            "message": "一次只能上传同一类素材（PDF / Word / Markdown / 图片请分开上传）；多张图片或多个 Markdown 可以一次选中，会合并成一本书",
         })
     kind = kinds[0]
     if kind == "pdf" and len(ups) > 1:
         raise HTTPException(status_code=400, detail={"code": "TOO_MANY_PDF", "message": "PDF 一次只能上传一个文件；批量导入请用「导入文件夹」"})
     if kind == "word" and len(ups) > 1:
-        raise HTTPException(status_code=400, detail={"code": "TOO_MANY_WORD", "message": "Word 一次只能上传一个文档；多张图片才可以一次上传并合并成一本书"})
+        raise HTTPException(status_code=400, detail={"code": "TOO_MANY_WORD", "message": "Word 一次只能上传一个文档；多个 Markdown 或多张图片才可以一次上传并合并成一本书"})
     if kind == "image" and len(ups) > ingest.MAX_IMAGES:
         raise HTTPException(status_code=400, detail={"code": "TOO_MANY_IMAGES", "message": f"一次最多合并 {ingest.MAX_IMAGES} 张图片（本次选了 {len(ups)} 张）"})
+    if kind == "md" and len(ups) > ingest.MAX_MD_FILES:
+        raise HTTPException(status_code=400, detail={"code": "TOO_MANY_MD", "message": f"一次最多合并 {ingest.MAX_MD_FILES} 个 Markdown 文件（本次选了 {len(ups)} 个）"})
 
     config.ensure_dirs()
     job_dir = config.TMP_DIR / f"upload-{uuid.uuid4().hex[:12]}"
@@ -696,8 +704,26 @@ async def upload_book(
             shutil.copy2(pdf_out, final_pdf)
             book_filename = (ingest.clean_title(Path(names[0]).stem) or "word") + ".pdf"
             note = f"由 Word 文档「{Path(names[0]).name}」转换"
+        elif kind == "md":
+            # 顺序以请求里的文件顺序为准（前端已按文件名自然排序，并允许用户手动上移/下移调整）
+            ordered = list(zip(names, parts))
+            try:
+                merged_md = job_dir / "merged.md"
+                await asyncio.to_thread(ingest.merge_markdown, [(n, p) for n, p in ordered], merged_md)
+                pdf_out = await asyncio.to_thread(ingest.markdown_to_pdf, merged_md, job_dir)
+            except ingest.IngestError as e:
+                raise HTTPException(status_code=e.status, detail={"code": e.code, "message": e.message})
+            final_pdf = config.UPLOAD_TMP / f"{uuid.uuid4().hex}.pdf"
+            shutil.copy2(pdf_out, final_pdf)
+            base_title = ingest.clean_title(title) or ingest.clean_title(Path(ordered[0][0]).stem) or "markdown"
+            book_filename = base_title + ".pdf"
+            if len(ordered) == 1:
+                note = f"由 Markdown 文档「{Path(ordered[0][0]).name}」转换"
+            else:
+                note = f"由 {len(ordered)} 个 Markdown 文件合并转换成一本书"
         else:  # image(s)
-            ordered = sorted(zip(names, parts), key=lambda x: ingest.natural_key(x[0]))
+            # 顺序以请求里的文件顺序为准（前端已按文件名自然排序，并允许用户手动调整）
+            ordered = list(zip(names, parts))
             pdf_out = config.UPLOAD_TMP / f"{uuid.uuid4().hex}.pdf"
             try:
                 await asyncio.to_thread(ingest.images_to_pdf, [(n, p) for n, p in ordered], pdf_out)
@@ -710,7 +736,7 @@ async def upload_book(
             if len(ordered) == 1:
                 note = f"由图片「{ordered[0][0]}」生成（1 页）"
             else:
-                note = f"由 {len(ordered)} 张图片按文件名顺序合并成一本书（{len(ordered)} 页）"
+                note = f"由 {len(ordered)} 张图片合并成一本书（{len(ordered)} 页）"
 
         # 3) 入库 + 自动体检/出方案（与原 PDF 上传完全一致）
         book, is_dup = upload_pdf_to_book(final_pdf, book_filename, _sha256_file(final_pdf), final_pdf.stat().st_size)
@@ -723,7 +749,16 @@ async def upload_book(
     bd = config.OUTPUT_DIR / book["slug"]
     if not (bd / "book-profile.json").exists():
         try:
-            await asyncio.to_thread(manager._step_profile, book, config.LOG_DIR / f"upload-{book['id']}.log", None, book["id"])
+            prof = await asyncio.to_thread(manager._step_profile, book, config.LOG_DIR / f"upload-{book['id']}.log", None, book["id"])
+            # Word / Markdown 是我们自己排版生成的可检索 PDF，文字层一定可信；
+            # 短文档每页字数少，体检脚本会误判成「扫描件 + 劣质 OCR」，这里纠正为原生文字。
+            if kind in ("word", "md") and isinstance(prof, dict) and prof.get("kind") != "native_text":
+                per_page = prof.get("math_symbol_per_page") or 0
+                prof["kind"] = "native_text"
+                prof["formula_hint"] = "dense" if per_page >= 8 else ("some" if per_page >= 1 else "none")
+                prof["notes"] = []
+                (bd / "book-profile.json").write_text(json.dumps(prof, ensure_ascii=False, indent=2), encoding="utf-8")
+                db.run("Update books Set kind=? Where id=?", ("native_text", book["id"]))
             book = db.row("Select * From books Where id=?", (book["id"],)) or book
             if not (bd / "plan.json").exists():
                 await asyncio.to_thread(manager._step_plan, book, config.LOG_DIR / f"upload-{book['id']}.log", None)

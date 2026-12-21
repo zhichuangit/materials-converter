@@ -101,6 +101,9 @@ def find_soffice() -> str | None:
 def find_pandoc() -> str | None:
     import shutil
 
+    env_p = os.environ.get("PANDOC_PATH", "").strip()
+    if env_p and Path(env_p).exists():
+        return env_p
     cands = [
         Path(os.environ.get("LOCALAPPDATA", "")) / "Pandoc" / "pandoc.exe",
         Path(r"C:\Program Files\Pandoc\pandoc.exe"),

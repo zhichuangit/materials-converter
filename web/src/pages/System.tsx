@@ -16,11 +16,10 @@ function featureSig(list?: AiFeature[]): string {
   return (list || []).map((f) => `${f.key}:${f.mode}`).join('|')
 }
 
-const EMPTY_SETTINGS: Settings = { default_layout: '', default_tier: '', default_ocr_mode: '', default_chunk_pages: '', text_rules: [], queue_paused: false }
+const EMPTY_SETTINGS: Settings = { default_layout: 'preserve', default_tier: '', default_ocr_mode: '', default_chunk_pages: '', text_rules: [], queue_paused: false }
 
 const LAYOUT_OPTS = [
-  ['', '跟随脚本推荐'],
-  ['preserve', '保真版式 preserve — 还原原书版面，适合教材/公式多的书'],
+  ['preserve', '保真版式 preserve — 还原原书版面，适合教材/公式多的书（默认）'],
   ['reflow', '重排流式 reflow — 单栏重排，适合阅读/打印'],
 ] as const
 const TIER_OPTS = [
@@ -138,7 +137,7 @@ export default function System() {
   }, [])
   useEffect(() => {
     loadPf()
-    api.get<Settings>('/api/settings').then((s) => { setSaved(s); setForm(s) }).catch(() => {})
+    api.get<Settings>('/api/settings').then((s) => { const v = { ...s, default_layout: s.default_layout || 'preserve' }; setSaved(v); setForm(v) }).catch(() => {})
   }, [loadPf])
 
   const dirty = !!saved && (
